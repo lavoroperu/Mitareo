@@ -337,12 +337,186 @@ function useSede(i){
   starts=[...new Set(C.filter(c=>c.g==='work').map(c=>c.st))].sort();
   Object.assign(S,{from:0,to:nD-1,day:0,q:'',n:false});S.g.clear();S.st.clear();$('q').value='';
   const o=D.days.map((_,k)=>`<option value="${k}">${dlab(k)}</option>`).join('');$('from').innerHTML=o;$('to').innerHTML=o;
+  const wk=[];let st=0;for(let k=1;k<=nD;k++){if(k===nD||D.days[k].w==='LUNES'){wk.push([st,k-1]);st=k}}
+  $('weeks').innerHTML=wk.map(([a,b])=>{const x=dp(a),y=dp(b);return `<button class="chip" data-a="${a}" data-b="${b}">${x.d}${x.m!==y.m?' '+x.m:''}–${y.d} ${y.m}</button>`}).join('')+`<button class="chip" data-a="0" data-b="${nD-1}">Todo</button>`;
+  $('sub').textContent=`${D.name} · ${dlab(0)} al ${dlab(nD-1)} · ${P.length} personas`;
+  $('sedeT').innerHTML=SEDES.length>1?SEDES.map((x,k)=>`<button class="chip${k===i?' on':''}" data-i="${k}">${x.name}</button>`).join(''):'';
+}
+const digs=x=>String(x).replace(/\D/g,'').replace(/^0+/,'');
+const isCode=q=>/^[\d\s]+$/.test(q)&&/\d/.test(q);
+const codeHit=(p,q)=>{const d=digs(q);return d.length>=6&&(p.c||[]).some(c=>digs(c).includes(d))};
+function homeSearch(){
+  const q=$('hq').value.trim(),box=$('res'),code=isCode(q);
+  if(code&&digs(q).length<6){box.innerHTML='<div class="sub">Escribe al menos 6 dígitos de tu DNI.</div>';return}
+  if(!code&&q.length<2){box.innerHTML='';return}
+  const hits=[],t=code?[]:norm(q).split(/\s+/);
+  SEDES.forEach((s,si)=>s.people.forEach((p,pi)=>{if(code?codeHit(p,q):t.every(w=>p.k.includes(w)))hits.push([si,pi])}));
+  box.innerHTML=hits.length?hits.slice(0,12).map(([si,pi])=>{const p=SEDES[si].people[pi],m=[p.g,SEDES.length>1?SEDES[si].name:''].filter(Boolean).join(' · ');return `<button class="pill big" data-s="${si}" data-p="${pi}">${p.n}${m?`<em>${m}</em>`:''}</button>`}).join('')+(hits.length>12?'<div class="sub">Hay más resultados: escribe más letras o más dígitos.</div>':''):'<div class="empty">No encontramos ese nombre o DNI. Prueba solo con tu apellido.</div>'}
+
+/* ===== Leyenda y observaciones ===== */
+const WA_NUM=''; // Opcional: número de RR.HH. con código de país (ej. '51949285279'). Vacío = WhatsApp deja elegir grupo o contacto.
+const LEG=[
+ ['g-b8','08','Ingreso 08:00','Día trabajado, ingresas a las 08:00.'],
+ ['g-b12','12','Ingreso 12:00','Día trabajado, ingresas a las 12:00.'],
+ ['g-bx','14','Otro horario','Día trabajado con otra hora de ingreso (07, 09, 10, 11, 13, 14, 15, 16…). El número es la hora.'],
+ ['g-D','D','Descanso','Tu día de descanso.'],
+ ['g-FE','FE','Feriado','Feriado no laborado.'],
+ ['g-VAC','VAC','Vacaciones','Día de vacaciones.'],
+ ['g-DM','DM','Descanso médico','Día con descanso médico.'],
+ ['g-F','F','Falta','Sin asistencia registrada. Si asististe, repórtalo con una observación.'],
+ ['g-LIC','LSG','Licencia sin goce','Licencia sin goce de haber.'],
+ ['g-LIC','SUSP','Suspensión','Día de suspensión.'],
+ ['g-X','·','Sin dato','No hay información en el tareo para ese día.']
+];
+const LEGC=[
+ ['A','Asistencia normal','Día trabajado sin condición especial.'],
+ ['N','Turno N','Código del Excel para horario con turno nocturno; lo que va entre paréntesis (ej. 7.00-N) es el detalle del turno.'],
+ ['DL','DL','Día de descanso laborado.'],
+ ['FEL','FEL','Feriado laborado.']
+];
+function legendHtml(){
+  return '<div class="leg">'+LEG.map(([c,t,n,d])=>`<div><b class="${c}">${t}</b><span><strong>${n}</strong><small>${d}</small></span></div>`).join('')+'</div>'+
+   '<div class="lbl" style="margin-top:14px">Códigos que acompañan al horario</div><div class="leg">'+LEGC.map(([t,n,d])=>`<div><b class="g-D">${t}</b><span><strong>${n}</strong><small>${d}</small></span></div>`).join('')+'</div>'}
+/* Turno T1/T2/T3 según la hora de ingreso del tareo. AJUSTAR aquí si tus turnos son otros. */
+/* TURNOS: 08:00-A = T1 · (1.00-N) = T2 (sale ~23:00, 1 h nocturna) · (8.00-N, 7.00-N...) = T3 · excepciones por nombre abajo */
+const TURNO_NOMBRE=[['medina salinas, hugo','T2']]; // ingresa 14:00 a 22:00
+const tOf=(c,p)=>{if(c.g!=='work')return '';
+  if(p){const k=norm(p.n);for(const [n,t] of TURNO_NOMBRE)if(k.startsWith(n))return t}
+  if(c.nt!==null){const m=String(c.nt).match(/^(\d+)/);return m&&+m[1]===1?'T2':'T3'}
+  return 'T1'};
+const HORAS_EXTRA_DIA=8; // Horas que se consideran por cada DL / FEL. AJUSTAR si corresponde.
+const isEx=c=>c.g==='work'&&(c.cat==='DL'||c.cat==='FEL');
+// Horas extra de un día: si el Excel trajo la hoja DETALLE se usan sus horas reales (p.x); si no, el cálculo antiguo (8 h por DL/FEL).
+const hasHrs=p=>Array.isArray(p.x);
+const exH=(p,i,c)=>hasHrs(p)?(p.x[i]||0):(isEx(c)?HORAS_EXTRA_DIA:0);
+const fh=n=>(Math.round(n*100)/100).toString().replace('.',',');
+const labelEmp=c=>c.g==='work'?'Asistió'+(c.cat==='FEL'?' · feriado laborado':c.cat==='DL'?' · descanso laborado':''):label(c);
+function turnoGuess(c,p){return tOf(c,p)}
+function legendEmp(){
+  const it=[['g-asis','✔','Asistió','Día trabajado. Se indica si fue turno T1, T2 o T3.'],['g-D','D','Descanso','Día de descanso.'],['g-FE','FE','Feriado','Feriado.'],['g-VAC','VAC','Vacaciones','Vacaciones.'],['g-DM','DM','Descanso médico','Descanso médico.'],['g-F','F','Falta','Falta registrada.'],['g-LIC','LIC','Licencia / Suspensión','Licencia sin goce o suspensión.'],['g-ex','+h','Horas extra','Día de descanso laborado (DL) o feriado laborado (FEL).']];
+  return '<div class="leg">'+it.map(([c,t,n,d])=>`<div><b class="${c}">${t}</b><span><strong>${n}</strong><small>${d}</small></span></div>`).join('')+'</div>'+
+  '<div class="lbl" style="margin-top:14px">Turnos</div><div class="leg">'+[['T1','Día','Horario 08:00-A (sin N).'],['T2','Tarde / noche corta','Código N con (1.00-N): sale ~23:00, 1 h nocturna.'],['T3','Noche','Código N con (8.00-N), (7.00-N)… horas nocturnas.']].map(([t,n,d])=>`<div><b class="tb ${t}" style="margin:0">${t}</b><span><strong>${n}</strong><small>${d}</small></span></div>`).join('')+'</div>'}
+let OBSF=[];
+const saveScroll=()=>{try{sessionStorage.setItem('tareo_scroll',String(window.scrollY))}catch(e){}};
+function shrinkImg(file){return new Promise(res=>{const im=new Image(),u=URL.createObjectURL(file);
+  im.onload=()=>{const k=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>res(b||file),'image/jpeg',.82)};
+  im.onerror=()=>res(file);im.src=u})}
+async function addObsPhotos(files){
+  for(const f of files){const b=await shrinkImg(f);OBSF.push({name:`evidencia_${OBSF.length+1}.jpg`,blob:b,url:URL.createObjectURL(b)})}
+  drawObsPhotos();obsPrev()}
+function drawObsPhotos(){const el=$('oTh');if(!el)return;
+  el.innerHTML=OBSF.map((f,i)=>`<div class="thumb"><img src="${f.url}" alt=""><button type="button" data-x="${i}" aria-label="Quitar foto">×</button></div>`).join('');
+  el.onclick=e=>{const b=e.target.closest('[data-x]');if(!b)return;const f=OBSF.splice(+b.dataset.x,1)[0];URL.revokeObjectURL(f.url);drawObsPhotos();obsPrev()}}
+function obsChips(){document.querySelectorAll('#oTc .chip').forEach(b=>b.classList.toggle('sel',b.dataset.t===$('oT').value))}
+let OBS={pi:0};
+function obsMsg(){
+  const g=id=>$(id).value.trim(),d=D.days[+$('oD').value].d;
+  const L=['*APELLIDOS Y NOMBRES:* '+g('oN'),'*DÍA OBSERVADO:* '+fdate(d),'*HORAS LABORADAS:* '+g('oH'),'*TURNO:* '+g('oT'),'*ÁREA DE TRABAJO:* '+g('oA')];
+  if(g('oO'))L.push(g('oO'));
+  if(OBSF.length)L.push('*EVIDENCIA:* '+OBSF.length+(OBSF.length>1?' fotos adjuntas':' foto adjunta'));
+  return L.join('\n')}
+function obsPrev(){$('oPrev').textContent=obsMsg().replace(/\*/g,'')}
+function obsOk(){
+  const miss=[['oH','las horas laboradas'],['oT','el turno'],['oA','el área de trabajo'],['oO','tu observación']].find(([id])=>!$(id).value.trim());
+  if(miss){$('oErr').textContent='Falta completar '+miss[1]+'.';$(miss[0]).focus();return false}
+  $('oErr').textContent='';
+  try{localStorage.setItem('tareo_area|'+$('oN').value,$('oA').value.trim())}catch(e){}
+  return true}
+function openObs(pi,i){
+  OBS.pi=pi;const p=P[pi],c=C[p.s[i]];let area='';
+  try{area=localStorage.getItem('tareo_area|'+p.n)||''}catch(e){}
+  $('obsSheet').innerHTML=`<button class="btn x" id="oX">✕</button><h2>Reportar una observación</h2>
+  <div class="sub" style="margin:2px 0 0">En el tareo ese día figura: <strong>${labelEmp(c)}${tOf(c,p)?' · '+tOf(c,p):''}</strong></div>
+  <div class="warn"><b>⚠ Importante</b>Si no figura la marcación en el BIOMÉTRICO no se procederá a la corrección.<br>Recuerda marcar INGRESO y SALIDA (2 marcaciones por día).</div>
+  <label>Apellidos y nombres</label><input id="oN" readonly>
+  <label>Día observado</label><select id="oD">${D.days.map((_,k)=>`<option value="${k}">${dlab(k)} · ${fdate(D.days[k].d)}</option>`).join('')}</select>
+  <label>Horas laboradas</label><input id="oH" placeholder="Ej.: 8h  ·  9 horas pero en el tareo figura 8" autocomplete="off">
+  <label>Turno</label><div class="chips" id="oTc">${['T1','T2','T3'].map(t=>`<button type="button" class="chip" data-t="${t}">${t}</button>`).join('')}</div><input id="oT" type="hidden">
+  <label>Área de trabajo</label><input id="oA" placeholder="Ej.: T-2 APT, inventario" autocomplete="off">
+  <label>Observación</label><textarea id="oO" placeholder="Ej.: Me sale como falta, ese día asistí con normalidad."></textarea>
+  <label>Evidencia (foto)</label>
+  <div class="pbtns"><button type="button" class="btn" id="oCamB">📷 Tomar foto</button><button type="button" class="btn" id="oGalB">🖼️ Galería</button></div>
+  <input type="file" id="oCam" accept="image/*" capture="environment" hidden><input type="file" id="oGal" accept="image/*" multiple hidden>
+  <div class="thumbs" id="oTh"></div>
+  <label>Así se enviará</label><div class="prev" id="oPrev"></div><div class="errm" id="oErr"></div>
+  <div class="row" style="margin-top:8px"><button class="btn wa big" id="oWa">Enviar por WhatsApp</button><button class="btn big" id="oCp">Copiar mensaje</button></div>
+  <div class="sub" style="margin:8px 0 0">Se abrirá WhatsApp con el mensaje listo: elige el grupo de RR.HH. y envíalo. Si adjuntas fotos, en el celular se envían junto con el mensaje; en computadora tendrás que adjuntarlas en el chat.</div>`;
+  $('oN').value=p.n;$('oD').value=i;$('oT').value=turnoGuess(c,p);$('oA').value=area;
+  ['oD','oH','oT','oA','oO'].forEach(id=>$(id).addEventListener('input',obsPrev));
+  OBSF.forEach(f=>URL.revokeObjectURL(f.url));OBSF=[];drawObsPhotos();obsChips();
+  $('oTc').onclick=e=>{const b=e.target.closest('.chip');if(!b)return;$('oT').value=$('oT').value===b.dataset.t?'':b.dataset.t;obsChips();obsPrev()};
+  $('oCamB').onclick=()=>$('oCam').click();$('oGalB').onclick=()=>$('oGal').click();
+  ['oCam','oGal'].forEach(id=>$(id).onchange=async e=>{await addObsPhotos([...e.target.files]);e.target.value=''});
+  obsPrev();
+  $('oX').onclick=closeObs;
+  $('oWa').onclick=async()=>{if(!obsOk())return;saveScroll();const m=obsMsg();
+    if(OBSF.length&&navigator.canShare){const files=OBSF.map(f=>new File([f.blob],f.name,{type:'image/jpeg'}));
+      if(navigator.canShare({files})){try{await navigator.share({files,text:m});return}catch(e){if(e.name==='AbortError')return}}}
+    window.open('https://wa.me/'+WA_NUM+'?text='+encodeURIComponent(m),'_blank');
+    if(OBSF.length){$('oErr').style.color='var(--mut)';$('oErr').textContent='Se abrió WhatsApp con el texto. Adjunta las fotos en el chat.'}};
+  $('oCp').onclick=async()=>{if(!obsOk())return;const m=obsMsg();
+    try{await navigator.clipboard.writeText(m)}catch(e){const t=document.createElement('textarea');t.value=m;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(_){}t.remove()}
+    $('oErr').textContent='✔ Mensaje copiado. Pégalo en el grupo de WhatsApp.';$('oErr').style.color='var(--VACt)'};
+  $('obsOv').classList.add('show')}
+function closeObs(){$('obsOv').classList.remove('show')}
+
+const CNT_NS='lavoro-mitareo',CNT_KEY='validaciones';
+function P_name(si,pi){try{return SEDES[si].people[pi].n}catch(e){return ''}}
+function cntHit(sede,name){
+  try{
+    const d=new Date(),day=d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(),k=sede+'|'+name+'|'+day;
+    const seen=JSON.parse(localStorage.getItem('tareo_cnt_seen')||'[]');
+    if(seen.includes(k))return;
+    seen.push(k);localStorage.setItem('tareo_cnt_seen',JSON.stringify(seen.slice(-200)));
+    localStorage.setItem('tareo_cnt_local',(+localStorage.getItem('tareo_cnt_local')||0)+1);
+    fetch('https://api.counterapi.dev/v1/'+CNT_NS+'/'+CNT_KEY+'/up',{mode:'cors'}).catch(()=>{});
+  }catch(e){}
+}
+async function cntGet(){
+  let loc=0;try{loc=+localStorage.getItem('tareo_cnt_local')||0}catch(e){}
+  try{const r=await fetch('https://api.counterapi.dev/v1/'+CNT_NS+'/'+CNT_KEY+'/');const j=await r.json();if(typeof j.count==='number')return{n:j.count,ext:true,loc}}catch(e){}
+  return{n:loc,ext:false,loc};
+}
+function vbShow(n){const e=document.getElementById('vbn'),b=document.getElementById('vbadge');if(e&&b){e.textContent=Number(n).toLocaleString('es-PE');b.hidden=false}}
+(function(){
+  const el=document.getElementById('visit');
+  const put=n=>{if(!el)return;el.textContent='👋 Eres la persona N° '+Number(n).toLocaleString('es-PE')+' que visita esta página';el.hidden=false};
+  let n=0;try{n=+localStorage.getItem('tareo_visit_n')||0}catch(e){}
+  if(n)put(n);
+  fetch('https://api.counterapi.dev/v1/'+CNT_NS+'/visitas/up').then(r=>r.json()).then(j=>{if(typeof j.count==='number'){vbShow(j.count);if(!n){put(j.count);try{localStorage.setItem('tareo_visit_n',j.count)}catch(e){}}}}).catch(()=>{});
+})();
+/* Periodos de pago (del 21 al 20) para la ficha del trabajador */
+const PER_DIA=21;let WPSEL='';
+function wperiods(){
+  const key=d=>{const [y,m,dd]=d.split('-').map(Number);return y*12+m-1-(dd>=PER_DIA?0:1)},r=[];let st=0;
+  for(let k=1;k<=nD;k++){if(k===nD||key(D.days[k].d)!==key(D.days[st].d)){r.push([st,k-1]);st=k}}
+  const t=new Date(),hoy=`${t.getFullYear()}-${p2(t.getMonth()+1)}-${p2(t.getDate())}`;
+  let sel=r.findIndex(([a,b])=>D.days[a].d<=hoy&&hoy<=D.days[b].d);if(sel<0)sel=r.length-1;
+  const w=r.findIndex(([a])=>D.days[a].d===WPSEL);if(w>=0)sel=w;
+  return {r,sel}}
+function perChips(PR){
+  if(PR.r.length<2)return '';
+  const f=i=>{const x=D.days[i].d.split('-');return x[2]+'/'+x[1]};
+  return '<div class="lbl">Periodo</div><div class="row" style="margin-bottom:10px">'+PR.r.map(([a,b],k)=>`<button class="chip${k===PR.sel?' on':''}" data-per="${D.days[a].d}">${f(a)} – ${f(b)}</button>`).join('')+'</div>'}
+function showMe(si,pi,keep){
+  useSede(si);const p=P[pi],cnt={},PR=wperiods(),lo=0,hi=nD-1;
+  try{localStorage.setItem('tareo_me',JSON.stringify({s:D.name,p:p.n}))}catch(e){}
+  let nDL=0,nFEL=0;for(let i=lo;i<=hi;i++){const c0=C[p.s[i]],g=c0.g;cnt[g]=(cnt[g]||0)+1;if(c0.cat==='DL'&&g==='work')nDL++;if(c0.cat==='FEL'&&g==='work')nFEL++}
+  let hEx=0,nDx=0,hFer=0;
+  for(let i=lo;i<=hi;i++){const c0=C[p.s[i]],x=exH(p,i,c0);if(x>0){hEx+=x;nDx++;if(isEx(c0))hFer+=x}}
+  const xdet=hasHrs(p)
+    ?`${nDx} ${nDx===1?'día':'días'} con horas extra · jornada normal ${HORAS_EXTRA_DIA} h por día`+(nDL+nFEL?` · incluye ${fh(hFer)} h de descanso/feriado laborado (${nDL} DL, ${nFEL} FEL)`:'')
+    :`${nDL} ${nDL===1?'día de descanso laborado':'días de descanso laborado'} (DL) · ${nFEL} ${nFEL===1?'feriado laborado':'feriados laborados'} (FEL) · ${HORAS_EXTRA_DIA} h por día`;
+  const xbox=`<div class="xbox"><b>${fh(hEx)} h</b><span><strong>Horas extra acumuladas</strong><small>${xdet}</small></span></div>`;
+  const sum=GR.filter(([k])=>cnt[k]).map(([k,l])=>`<span class="g-${k==='work'?'asis':k}">${k==='work'?'Días trabajados':l}: ${cnt[k]}</span>`).join('');
+  const t=new Date(),iso=`${t.getFullYear()}-${p2(t.getMonth()+1)}-${p2(t.getDate())}`;
   const dow=i=>(new Date(D.days[i].d+'T12:00').getDay()+6)%7;
   let g=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(x=>`<b>${x}</b>`).join('')+'<span></span>'.repeat(dow(lo));
   for(let i=lo;i<=hi;i++){const c=C[p.s[i]],d=D.days[i].d.split('-'),x=exH(p,i,c);
-    g+=`<div class="day ${cls(c)}${D.days[i].d===iso?' hoy':''}" data-p="${pi}" data-i="${i}" title="${labelEmp(c)}"><strong>${d[2]}/${d[1]}</strong>${c.g==='work'?`✔<span class="tb ${tOf(c,p)}">${tOf(c,p)}</span>`:label(c)}${x>0?`<span>+${fh(x)}h</span>`:''}</div>`}
+    g+=`<div class="day ${cls(c)}${D.days[i].d===iso?' hoy':''}" data-p="${pi}" data-i="${i}" title="${labelEmp(c)}"><strong>${d[2]}/${d[1]}</strong>${c.g==='work'?`✔<span class="tb ${tOf(c,p)}">${tOf(c,p)}</span>`:c.g==='D'?'Desc.':label(c)}${x>0?`<span>+${fh(x)}h</span>`:''}</div>`}
   const cards=`<div class="card"><h3>Mi tareo <small>(toca un día para observar)</small></h3><div class="cal">${g}</div></div>`;
-  $('me').innerHTML=`<button class="btn" id="chg" style="margin:0 0 12px">Inicio</button><h1>${p.n}</h1><div class="sub"><b>Cargo:</b> ${p.g||'—'} · <b>Fecha de ingreso:</b> ${p.i?fdate(p.i):'—'}</div><div class="sum">${sum}</div>${xbox}<div class="warn"><b>¿Algo no cuadra con tu tareo?</b>Toca el día y llena tu observación; podrás enviarla por WhatsApp. Si no figura la marcación en el BIOMÉTRICO no se procederá a la corrección. Recuerda marcar INGRESO y SALIDA (2 marcaciones por día).</div><details class="panel" open><summary><strong>📖 Leyenda</strong></summary>${legendEmp()}</details>${cards}`;
+  $('me').innerHTML=`<button class="btn" id="chg" style="margin:0 0 12px">Inicio</button><h1>${p.n}</h1><div class="sub"><b>Cargo:</b> ${p.g||'—'} · <b>Fecha de ingreso:</b> ${p.i?fdate(p.i):'—'}</div><div class="sum">${sum}</div>${xbox}${cards}<div class="warn"><b>¿Algo no cuadra con tu tareo?</b>Toca el día y llena tu observación; podrás enviarla por WhatsApp. Si no figura la marcación en el BIOMÉTRICO no se procederá a la corrección. Recuerda marcar INGRESO y SALIDA (2 marcaciones por día).</div><details class="panel"><summary><strong>📖 Leyenda</strong></summary>${legendEmp()}</details>`;
   $('me').onclick=e=>{const b=e.target.closest('[data-per]');if(b){WPSEL=b.dataset.per;try{sessionStorage.setItem('tareo_scroll',String(window.scrollY))}catch(x){}showMe(si,pi,true);return}const t=e.target.closest('[data-i][data-p]');if(t)openObs(+t.dataset.p,+t.dataset.i)};
   $('find').hidden=true;$('me').hidden=false;
   $('chg').onclick=goHome;
